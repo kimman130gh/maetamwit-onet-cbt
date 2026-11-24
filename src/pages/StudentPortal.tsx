@@ -8,7 +8,6 @@ import {
   LogOut,
   RefreshCw,
   Send,
-  Settings,
   ShieldCheck,
   Shuffle,
   UserCheck,
@@ -16,10 +15,6 @@ import {
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { validateStudentCredentials } from '../lib/studentAuth';
 import type { ExamCatalogRow, ExamResultPayload, SanitizedQuestion } from '../types';
-
-interface Props {
-  onGoAdmin: () => void;
-}
 
 const ROOMS_BY_GRADE: Record<string, string[]> = {
   ALL: [
@@ -34,7 +29,7 @@ const ROOMS_BY_GRADE: Record<string, string[]> = {
 
 const THAI_LETTERS = ['ก', 'ข', 'ค', 'ง'];
 
-export default function StudentPortal({ onGoAdmin }: Props) {
+export default function StudentPortal() {
   const [view, setView] = useState<'login' | 'lobby' | 'exam' | 'result'>('login');
   const [gradeFilter, setGradeFilter] = useState<string>('ม.2');
   const [catFilter, setCatFilter] = useState<string>('ALL');
@@ -768,15 +763,7 @@ export default function StudentPortal({ onGoAdmin }: Props) {
       )}
 
       <footer style={{ textAlign: 'center', padding: 14, borderTop: '1px solid var(--border)', background: '#fff', fontSize: 13, color: 'var(--muted)' }}>
-        ระบบทดสอบวัดผลการเรียนออนไลน์ โรงเรียนแม่ต๋ำตาดควันวิทยาคม •{' '}
-        <button
-          type="button"
-          onClick={onGoAdmin}
-          style={{ background: 'none', border: 'none', color: 'var(--navy)', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' }}
-        >
-          <Settings size={14} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-          เข้าสู่ระบบหลังบ้านครูผู้สอน (Back-End Approval)
-        </button>
+        ระบบทดสอบวัดผลการเรียนออนไลน์ โรงเรียนแม่ต๋ำตาดควันวิทยาคม
       </footer>
     </div>
   );
