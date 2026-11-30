@@ -10,10 +10,20 @@ import {
   Send,
   ShieldCheck,
   Shuffle,
+  Smartphone,
   UserCheck,
 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { usePwaStatus } from '../lib/pwa';
 import { validateStudentCredentials } from '../lib/studentAuth';
+import {
+  clearStudentSession,
+  createStudentSession,
+  deriveStudentAuthPassword,
+  getRemainingSessionMinutes,
+  loadValidStudentSession,
+  saveStudentSession,
+} from '../lib/studentSession';
 import type { ExamCatalogRow, ExamResultPayload, SanitizedQuestion } from '../types';
 
 const ROOMS_BY_GRADE: Record<string, string[]> = {
@@ -30,19 +40,41 @@ const ROOMS_BY_GRADE: Record<string, string[]> = {
 const THAI_LETTERS = ['ก', 'ข', 'ค', 'ง'];
 
 export default function StudentPortal() {
-  const [view, setView] = useState<'login' | 'lobby' | 'exam' | 'result'>('login');
-  const [gradeFilter, setGradeFilter] = useState<string>('ม.2');
+  const pwa = usePwaStatus();
+  const initialSession = useMemo(
+    () => (typeof window !== 'undefined' ? loadValidStudentSession(window.localStorage) : null),
+    []
+  );
+
+  const [view, setView] = useState<'login' | 'lobby' | 'exam' | 'result'>(() =>
+    initialSession ? 'lobby' : 'login'
+  );
+  const [gradeFilter, setGradeFilter] = useState<string>(
+    () => initialSession?.gradeFilter || 'ม.2'
+  );
   const [catFilter, setCatFilter] = useState<string>('ALL');
 
-  // Student Auth Inputs (เก็บในหน่วยความจำเท่านั้น ไม่บันทึกรหัสผ่านลงฐานข้อมูล)
+  // Student Auth Inputs (เก็บในหน่วยความจำเท่านั้น ไม่บันทึกรหัสผ่านลงฐานข้อมูล/localStorage)
   const [loginEmail, setLoginEmail] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
   const [loginError, setLoginError] = useState<string>('');
-  const [studentEmail, setStudentEmail] = useState<string>('');
-  const [studentPassword, setStudentPassword] = useState<string>('');
-  const [studentCode, setStudentCode] = useState<string>('');
-  const [studentName, setStudentName] = useState<string>(() => sessionStorage.getItem('sb_name') || '');
-  const [studentRoom, setStudentRoom] = useState<string>(() => sessionStorage.getItem('sb_room') || 'ม.2/1');
+  const [studentEmail, setStudentEmail] = useState<string>(() => initialSession?.studentEmail || '');
+  const [studentPassword, setStudentPassword] = useState<string>(() =>
+    initialSession ? deriveStudentAuthPassword(initialSession.studentCode) : ''
+  );
+  const [studentCode, setStudentCode] = useState<string>(() => initialSession?.studentCode || '');
+  const [studentName, setStudentName] = useState<string>(
+    () => initialSession?.studentName || sessionStorage.getItem('sb_name') || ''
+  );
+  const [studentRoom, setStudentRoom] = useState<string>(
+    () => initialSession?.studentRoom || sessionStorage.getItem('sb_room') || 'ม.2/1'
+  );
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<number>(
+    () => initialSession?.expiresAt || 0
+  );
+  const [remainingSessionMin, setRemainingSessionMin] = useState<number>(() =>
+    initialSession ? getRemainingSessionMinutes(initialSession.expiresAt) : 0
+  );
 
   const [approvedExams, setApprovedExams] = useState<ExamCatalogRow[]>([]);
   const [loadingLobby, setLoadingLobby] = useState<boolean>(false);
@@ -70,6 +102,51 @@ export default function StudentPortal() {
     sessionStorage.setItem('sb_name', studentName);
     sessionStorage.setItem('sb_room', studentRoom);
   }, [studentName, studentRoom]);
+
+  const clearAuthAndLogout = useCallback((reason = '') => {
+    clearStudentSession(window.localStorage);
+    sessionStorage.removeItem('sb_name');
+    sessionStorage.removeItem('sb_room');
+    setStudentEmail('');
+    setStudentPassword('');
+    setStudentCode('');
+    setStudentName('');
+    setLoginEmail('');
+    setLoginPassword('');
+    setSessionExpiresAt(0);
+    setRemainingSessionMin(0);
+    setApprovedExams([]);
+    setResultData(null);
+    setPinModalExam(null);
+    setConfirmSubmitOpen(false);
+    setLoginError(reason);
+    setView('login');
+  }, []);
+
+  useEffect(() => {
+    if (view === 'login' || !sessionExpiresAt) return;
+
+    const checkSession = () => {
+      const now = Date.now();
+      const left = getRemainingSessionMinutes(sessionExpiresAt, now);
+      setRemainingSessionMin(left);
+      if (now >= sessionExpiresAt && view === 'lobby') {
+        clearAuthAndLogout('เซสชั่นครบกำหนด 120 นาทีแล้ว กรุณาลงชื่อเข้าใช้อีกครั้ง');
+      }
+    };
+
+    checkSession();
+    const timer = window.setInterval(checkSession, 15_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkSession();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [view, sessionExpiresAt, clearAuthAndLogout]);
 
   const fetchApprovedLobby = useCallback(async () => {
     if (!isSupabaseConfigured || !studentEmail) {
@@ -179,23 +256,36 @@ export default function StudentPortal() {
       return;
     }
 
+    const cleanName = studentName.trim();
+    const cleanRoom = studentRoom.trim();
+    const newSession = createStudentSession({
+      studentEmail: check.normalizedEmail,
+      studentCode: check.studentCode,
+      studentName: cleanName,
+      studentRoom: cleanRoom,
+      gradeFilter,
+    });
+    saveStudentSession(window.localStorage, newSession);
+
     setStudentCode(check.studentCode);
     setStudentEmail(check.normalizedEmail);
     setStudentPassword(loginPassword.trim());
+    setStudentName(cleanName);
+    setStudentRoom(cleanRoom);
+    setSessionExpiresAt(newSession.expiresAt);
+    setRemainingSessionMin(getRemainingSessionMinutes(newSession.expiresAt));
     setView('lobby');
   };
 
   const handleStudentLogout = () => {
-    setStudentEmail('');
-    setStudentPassword('');
-    setStudentCode('');
-    setLoginPassword('');
-    setApprovedExams([]);
-    setResultData(null);
-    setView('login');
+    clearAuthAndLogout('');
   };
 
   const startExamRequest = async (exam: ExamCatalogRow, pin = '') => {
+    if (!sessionExpiresAt || Date.now() >= sessionExpiresAt) {
+      clearAuthAndLogout('เซสชั่นครบกำหนด 120 นาทีแล้ว กรุณาลงชื่อเข้าใช้อีกครั้ง');
+      return;
+    }
     setLoadingLobby(true);
     try {
       const { data, error } = await supabase.functions.invoke('onet-exam', {
@@ -270,13 +360,48 @@ export default function StudentPortal() {
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {pwa.canInstall && !pwa.isStandalone && view !== 'exam' && (
+            <button className="btn btn-teal" style={{ padding: '6px 12px', fontSize: 13 }} onClick={() => void pwa.promptInstall()}>
+              <Smartphone size={14} /> ติดตั้งแอปลงเครื่อง
+            </button>
+          )}
+          {pwa.isStandalone && view === 'login' && (
+            <span
+              style={{
+                background: 'rgba(16, 185, 129, 0.2)',
+                border: '1px solid rgba(16, 185, 129, 0.45)',
+                color: '#a7f3d0',
+                padding: '5px 10px',
+                borderRadius: 999,
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              ✓ โหมดแอปติดตั้ง
+            </span>
+          )}
           {studentEmail && (
             <div style={{ background: 'rgba(255,255,255,0.14)', padding: '6px 12px', borderRadius: 999, fontSize: 13 }}>
               <UserCheck size={15} style={{ verticalAlign: 'middle', marginRight: 5 }} />
               {studentEmail} • {studentName} ({studentRoom})
             </div>
           )}
-          {view === 'lobby' && (
+          {view !== 'login' && sessionExpiresAt > 0 && (
+            <div
+              style={{
+                background: remainingSessionMin <= 10 ? 'rgba(220, 38, 38, 0.28)' : 'rgba(255,255,255,0.12)',
+                padding: '6px 11px',
+                borderRadius: 999,
+                fontSize: 12,
+                fontWeight: 600,
+                color: remainingSessionMin <= 10 ? '#fecaca' : '#e2e8f0',
+              }}
+              title="เซสชั่นเข้าสู่ระบบนักเรียนมีอายุ 120 นาที"
+            >
+              🕒 เซสชั่น {remainingSessionMin > 0 ? `เหลือ ${remainingSessionMin} น.` : 'ครบกำหนดแล้ว'}
+            </div>
+          )}
+          {(view === 'lobby' || view === 'result') && (
             <button className="btn btn-secondary" style={{ padding: '6px 12px', fontSize: 13 }} onClick={handleStudentLogout}>
               <LogOut size={14} /> ออกจากระบบ
             </button>
@@ -291,6 +416,27 @@ export default function StudentPortal() {
       </header>
 
       <main className="container" style={{ flex: 1 }}>
+        {pwa.updateReady && view !== 'exam' && (
+          <div
+            className="card"
+            style={{
+              background: '#eff6ff',
+              borderColor: '#93c5fd',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <div style={{ fontSize: 14, color: '#1e3a8a', fontWeight: 600 }}>
+              🔄 พบอัปเดตเวอร์ชันใหม่ของระบบสอบนักเรียน
+            </div>
+            <button className="btn btn-primary" onClick={pwa.applyUpdate}>
+              <RefreshCw size={15} /> อัปเดตตอนนี้
+            </button>
+          </div>
+        )}
         {/* VIEW 0: STUDENT LOGIN GATE */}
         {view === 'login' && (
           <div className="card" style={{ maxWidth: 520, margin: '28px auto' }}>
@@ -303,6 +449,7 @@ export default function StudentPortal() {
               <strong>ตัวอย่างรูปแบบการเข้าสอบ:</strong>
               <div>• อีเมลโรงเรียน: <code>mt00000@maetamwit.ac.th</code> (แทน <code>00000</code> ด้วยเลขประจำตัว 5 หลัก)</div>
               <div>• รหัสผ่าน: <code>Mtwit00000</code> (ขึ้นต้นด้วย <code>Mtwit</code> ตามด้วยเลข 5 หลักเดียวกัน)</div>
+              <div>• ระยะเวลาเซสชั่น: คงสถานะเข้าสู่ระบบ <strong>120 นาที</strong> หรือจนกว่าจะกด <strong>ออกจากระบบ</strong></div>
             </div>
 
             <form onSubmit={handleStudentLogin} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -713,6 +860,10 @@ export default function StudentPortal() {
               <button
                 className="btn btn-navy"
                 onClick={() => {
+                  if (!sessionExpiresAt || Date.now() >= sessionExpiresAt) {
+                    clearAuthAndLogout('เซสชั่นครบกำหนด 120 นาทีแล้ว กรุณาลงชื่อเข้าใช้อีกครั้ง');
+                    return;
+                  }
                   setView('lobby');
                   setResultData(null);
                   void fetchApprovedLobby();
