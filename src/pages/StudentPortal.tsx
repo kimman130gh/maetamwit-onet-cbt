@@ -111,6 +111,7 @@ export default function StudentPortal() {
     setStudentPassword('');
     setStudentCode('');
     setStudentName('');
+    setGradeFilter('ม.2');
     setLoginEmail('');
     setLoginPassword('');
     setSessionExpiresAt(0);
@@ -482,7 +483,7 @@ export default function StudentPortal() {
                   <label style={{ fontWeight: 600, fontSize: 14, display: 'block', marginBottom: 4 }}>ระดับชั้น *</label>
                   <select
                     className="input"
-                    value={gradeFilter}
+                    value={['ม.1', 'ม.2', 'ม.3'].includes(gradeFilter) ? gradeFilter : 'ม.2'}
                     onChange={(e) => {
                       const g = e.target.value;
                       setGradeFilter(g);
@@ -544,14 +545,17 @@ export default function StudentPortal() {
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <select
                   className="input"
-                  style={{ width: 145, padding: '6px 10px' }}
+                  style={{ width: 190, padding: '6px 10px' }}
                   value={gradeFilter}
                   onChange={(e) => setGradeFilter(e.target.value)}
                 >
                   <option value="ม.2">เฉพาะ ม.2</option>
                   <option value="ม.1">เฉพาะ ม.1</option>
                   <option value="ม.3">เฉพาะ ม.3</option>
-                  <option value="ALL">ทุกชั้น</option>
+                  <option value="วิชา MS Word">วิชา MS Word</option>
+                  <option value="วิชา MS Excel">วิชา MS Excel</option>
+                  <option value="วิชา MS PowerPoint">วิชา MS PowerPoint</option>
+                  <option value="ALL">ทุกชั้น / ทุกรายวิชา</option>
                 </select>
                 <button className="btn btn-secondary" onClick={() => void fetchApprovedLobby()} disabled={loadingLobby}>
                   <RefreshCw size={16} /> รีเฟรช
